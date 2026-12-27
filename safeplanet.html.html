@@ -1,0 +1,441 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ทายเพลงฉบับชาวนัว</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Kanit:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#fbf2d9;--accent:#cf3324;--ink:#231815;--on:#fff;--card:#fffaec}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:Kanit,"Noto Sans Thai",sans-serif;background:var(--bg);color:var(--ink);min-height:100vh;transition:background .4s,color .4s;line-height:1.5}
+main{max-width:480px;margin:0 auto;padding:20px 16px 32px;text-align:center}
+h1{font-size:2rem;line-height:1.3;margin:12px 0 4px}
+h2{font-size:1.5rem;margin:8px 0}
+button,input{font-family:inherit;font-size:1.05rem}
+button{cursor:pointer;border:2px solid var(--accent);border-radius:14px;padding:11px 16px;background:var(--accent);color:var(--on);font-weight:500}
+button.ghost{background:transparent;color:var(--ink)}
+button:disabled{opacity:.45;cursor:default}
+button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+.wide{display:block;width:100%;margin-top:10px}
+.level small{display:block;font-weight:400;font-size:.9rem;opacity:.9}
+.row{display:flex;gap:8px;margin-top:10px}
+.row>*{flex:1}
+.bar{display:flex;justify-content:space-between;align-items:center;font-weight:500}
+.bar button{padding:4px 12px;font-size:.95rem}
+#play{width:160px;height:160px;border-radius:50%;margin:20px auto 8px;display:flex;align-items:center;justify-content:center;font-size:4rem;box-shadow:0 6px 0 rgba(35,24,21,.25)}
+#play:active{transform:translateY(3px);box-shadow:0 3px 0 rgba(35,24,21,.25)}
+.steps{display:flex;gap:4px;margin:14px 0 4px}
+.steps span{flex:1;border:2px solid var(--ink);border-radius:8px;font-size:.85rem;padding:2px 0}
+.steps span.used{opacity:.35;text-decoration:line-through}
+.steps span.now{background:var(--ink);color:var(--bg)}
+.track{height:8px;background:rgba(35,24,21,.15);border-radius:4px;overflow:hidden}
+#fill{height:100%;width:0;background:var(--accent)}
+input{width:100%;padding:13px 14px;border:2px solid var(--ink);border-radius:14px;background:var(--card);color:var(--ink);margin-top:14px}
+#list{list-style:none;text-align:left;max-height:230px;overflow:auto;background:var(--card);border-radius:12px}
+#list li{padding:10px 14px;border-bottom:1px solid rgba(35,24,21,.12);cursor:pointer}
+#list li:hover,#list li.sel{background:var(--accent);color:var(--on)}
+.msg{min-height:1.6em;margin-top:8px;font-weight:500}
+.cover{width:min(260px,70vw);aspect-ratio:1;object-fit:cover;border-radius:16px;margin:12px auto;display:block;box-shadow:0 8px 24px rgba(0,0,0,.25);background:var(--card)}
+a.link{display:block;margin-top:10px;color:var(--ink);font-weight:700;border:2px solid var(--ink);border-radius:14px;padding:11px;text-decoration:none}
+ol{list-style:none;text-align:left;margin:12px 0}
+ol li{display:flex;justify-content:space-between;gap:10px;background:var(--card);border-radius:10px;padding:8px 12px;margin-bottom:6px}
+ol li b{white-space:nowrap}
+.big{font-size:3.6rem;font-weight:700;line-height:1.2;color:var(--accent)}
+textarea{width:100%;margin-top:10px;font-family:inherit;padding:10px;border-radius:12px}
+footer{font-size:.82rem;opacity:.75;margin-top:28px}
+</style>
+</head>
+<body>
+<main>
+<div id="app" aria-live="polite"></div>
+<footer>เกมแฟนเมด ไม่เกี่ยวข้องกับวง Safeplanet หรือค่ายเพลง<br>เสียงตัวอย่างและปกจาก iTunes / Apple Music</footer>
+</main>
+<script>
+"use strict";
+const ARTIST_IDS = [1083804443];
+const ARTIST_NAME = /safe\s*planet|เซฟแพ[ลน]เน็ต/i;
+const STEPS = [0.5,1,2,4,8,15], SCORES = [100,80,60,40,20,10], ROUND = 10;
+const LEVELS = {easy:"ง่าย", mid:"กลาง", hard:"ยาก"};
+/* ชื่อไทย/อังกฤษของเพลงเดียวกัน เพิ่มคู่ใหม่ได้ที่นี่ */
+const ALIASES = [["นอนไม่หลับ","Melatonin"],["พริบตา","The Wind"]]; /* เช่น ["ชื่อไทย","English Title"] */
+
+const $ = s => document.querySelector(s);
+const app = $("#app");
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const norm = s => String(s).normalize("NFC").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]/gu,"");
+const shuffle = a => { a = a.slice(); for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]];} return a; };
+let songs = [], game = null;
+
+/* ---------- ดึงเพลง (JSONP) ---------- */
+function jsonp(url, label){
+  return new Promise((resolve, reject) => {
+    const cb = "itunes_" + label + "_" + Date.now();
+    const s = document.createElement("script");
+    const done = (fn, v) => { clearTimeout(timer); window[cb] = () => {}; s.remove(); fn(v); };
+    const timer = setTimeout(() => done(reject, new Error(label + ": รอเกิน 15 วินาที เซิร์ฟเวอร์ไม่ตอบ")), 15000);
+    window[cb] = data => done(resolve, data.results || []);
+    s.onerror = () => done(reject, new Error(label + ": เชื่อมต่อ itunes.apple.com ไม่ได้ (เน็ตหลุด ถูกบล็อก หรือเรียกถี่เกินไป)"));
+    s.src = url + "&callback=" + cb;
+    document.head.appendChild(s);
+  });
+}
+
+/* ---------- คัดเพลง ---------- */
+const BAD_TITLE = /ฝึกร้อง|medley|เมดเล่?ย์|เมดเลย|karaoke|คาราโอเกะ|\bdemo\b|เดโม|re-?mix|รีมิกซ์|instrumental|backing track|บรรเลง|แสดงสด|คอนเสิร์ต|[(\[\-–]\s*live\b|\blive (at|in|version|ver)\b/i;
+const BAD_ALBUM = /ฝึกร้อง|backing track|karaoke|คาราโอเกะ|แสดงสด|คอนเสิร์ต|concert|\blive\b|re-?mix|รีมิกซ์|\bdemo\b/i;
+const NOT_ALIAS = /^(feat|ft|with)\b|version|\bver\b|\bedit\b|remaster|acoustic|radio|original|soundtrack|\bost\b|เพลงประกอบ|เวอร์ชั่?น|^from |bonus/i;
+
+function namesOf(title){
+  const inner = [];
+  let base = title.replace(/[(\[]([^)\]]*)[)\]]/g, (_, x) => { if(!NOT_ALIAS.test(x.trim())) inner.push(x.trim()); return " "; });
+  base = base.replace(/\s(feat\.?|ft\.)\s.*$/i,"").replace(/\s[-–]\s.*(version|ver\.|remaster|edit|acoustic|เพลงประกอบ|ost).*$/i,"").trim();
+  return [base, ...inner].filter(n => norm(n));
+}
+const script = s => /[\u0E00-\u0E7F]/.test(s) ? (/[a-z]/i.test(s) ? "mix" : "th") : "en";
+
+function buildSongs(searchRes, lookupRes){
+  const seen = new Set(), tracks = [];
+  /* ผล search มาก่อน เพื่อให้ลำดับของระดับง่ายตรงกับ search */
+  for(const r of [...searchRes, ...lookupRes]){
+    if(r.wrapperType !== "track" || r.kind !== "song" || !r.previewUrl || !r.trackName) continue;
+    if(!ARTIST_IDS.includes(r.artistId) && !ARTIST_NAME.test(r.artistName || "")) continue;
+    if(seen.has(r.trackId)) continue;
+    seen.add(r.trackId);
+    if(BAD_TITLE.test(r.trackName) || BAD_ALBUM.test(r.collectionName || "")) continue;
+    tracks.push(r);
+  }
+  const groups = [];
+  tracks.forEach((t, order) => {
+    let names = namesOf(t.trackName);
+    for(const pair of ALIASES) if(names.some(n => pair.some(p => norm(p) === norm(n)))) names = names.concat(pair);
+    const keys = new Set(names.map(norm));
+    const g = {keys, names, tracks:[t], order};
+    for(let i = groups.length - 1; i >= 0; i--){
+      const o = groups[i];
+      const sameName = [...keys].some(k => o.keys.has(k));
+      /* ชื่อไทยล้วนกับอังกฤษล้วน ความยาวเท่ากันแทบทุกมิลลิวินาที = เพลงเดียวกัน */
+      const sameMaster = o.tracks.some(u => u.trackTimeMillis && Math.abs(u.trackTimeMillis - t.trackTimeMillis) <= 100 &&
+        [script(namesOf(u.trackName)[0]), script(namesOf(t.trackName)[0])].sort().join() === "en,th");
+      if(sameName || sameMaster){
+        o.keys.forEach(k => g.keys.add(k)); g.names = o.names.concat(g.names); g.tracks = o.tracks.concat(g.tracks);
+        g.order = Math.min(g.order, o.order); groups.splice(i, 1);
+      }
+    }
+    groups.push(g);
+  });
+  /* ตัดเมดเลย์ที่เขียนหลายชื่อเพลงต่อกัน */
+  const all = new Set(groups.flatMap(g => [...g.keys]));
+  const isMedley = g => g.tracks.every(t => {
+    const parts = t.trackName.split(/\s*[\/+|,]\s*/).filter(Boolean);
+    return t.trackName.split(/\s[\/+|]\s/).length > 2 || (parts.length === 2 && /\s[\/+|]\s/.test(t.trackName)) || parts.filter(p => all.has(norm(p))).length >= 2;
+  });
+  return groups.filter(g => !isMedley(g)).sort((a,b) => a.order - b.order).map((g, id) => {
+    /* ตัวแทนเพลง: ชื่อไม่มีคำว่าเวอร์ชัน แล้วเลือกที่ออกก่อนสุด (อัลบั้มต้นฉบับ) */
+    const rank = t => (/รวม|best hits|จัมโบ้/i.test(t.collectionName || "") ? "1" : "0") + (NOT_ALIAS.test((t.trackName.match(/[(\[]([^)\]]*)/)||[])[1] || "") ? "1" : "0") + (t.releaseDate || "9");
+    const t = g.tracks.slice().sort((a,b) => rank(a) < rank(b) ? -1 : 1)[0];
+    const names = [...new Map(g.names.map(n => [norm(n), n])).values()];
+    return {id, keys:g.keys, label:names.join(" / "), track:t};
+  });
+}
+
+async function load(){
+  app.innerHTML = `<h1>ทายเพลงฉบับชาวนัว</h1><p class="msg">กำลังดึงเพลง…</p>`;
+  const api = "https://itunes.apple.com/";
+  const res = await Promise.allSettled([
+    jsonp(`${api}search?term=${encodeURIComponent("Safeplanet")}&attribute=artistTerm&country=th&media=music&entity=song&limit=200`, "search"),
+    ...ARTIST_IDS.map((id, i) => jsonp(`${api}lookup?id=${id}&country=th&entity=song&limit=200`, "lookup" + (i+1)))
+  ]);
+  songs = buildSongs(res[0].value || [], res.slice(1).flatMap(r => r.value || []));
+  const errors = res.filter(r => r.status === "rejected").map(r => r.reason.message);
+  if(!songs.length){
+    const why = !navigator.onLine ? ["เครื่องไม่ได้ต่ออินเทอร์เน็ต"] : errors.length ? errors : ["iTunes ตอบกลับมา แต่ไม่มีเพลงของ Safeplanet ที่มีเสียงตัวอย่างในร้านไทย"];
+    app.innerHTML = `<h1>ดึงเพลงไม่ได้</h1>${why.map(w => `<p class="msg">${esc(w)}</p>`).join("")}<button class="wide" id="retry">ลองใหม่</button>`;
+    $("#retry").onclick = load;
+    return;
+  }
+  home(errors);
+}
+
+function home(errors = []){
+  stopAudio(); theme(null); game = null;
+  app.innerHTML = `<h1>ทายเพลง<br>ฉบับชาวนัว</h1><p>Safeplanet · รอบละ ${Math.min(ROUND, songs.length)} เพลง · ฟังสั้นยิ่งได้คะแนนเยอะ</p>
+  <button class="wide level" data-l="easy">ง่าย<small>${Math.min(20, songs.length)} เพลงแรกจากผลค้นหา</small></button>
+  <button class="wide level" data-l="mid">กลาง<small>ทุกเพลง (${songs.length} เพลง)</small></button>
+  <button class="wide level" data-l="hard">ยาก<small>ทุกเพลง + สุ่มท่อน</small></button>
+  ${errors.length ? `<p class="msg">ดึงได้ไม่ครบ: ${errors.map(esc).join(", ")}</p>` : ""}`;
+  app.querySelectorAll("[data-l]").forEach(b => b.onclick = () => start(b.dataset.l));
+}
+
+/* ---------- เสียง ---------- */
+let ctx = null, node = null, el = null, elTimer = 0, raf = 0, playToken = 0;
+const cache = new Map();
+function audioCtx(){ ctx = ctx || new (window.AudioContext || window.webkitAudioContext)(); return ctx; }
+
+async function loadClip(url){
+  if(cache.has(url)) return cache.get(url);
+  try{
+    const r = await fetch(url, {signal: AbortSignal.timeout(15000)});
+    if(!r.ok) throw new Error(r.status);
+    const buf = await audioCtx().decodeAudioData(await r.arrayBuffer());
+    const clip = {url, buf, duration: buf.duration};
+    cache.set(url, clip);
+    return clip;
+  }catch(e){
+    /* สำรอง: เล่นด้วย <audio> ธรรมดา เวลาตัดจะคลาดได้เล็กน้อย */
+    return new Promise((resolve, reject) => {
+      const a = new Audio();
+      const t = setTimeout(() => reject(new Error("timeout")), 15000);
+      a.onloadedmetadata = () => { clearTimeout(t); resolve({url, buf:null, duration:a.duration}); };
+      a.onerror = () => { clearTimeout(t); reject(new Error("โหลดเสียงไม่ได้")); };
+      a.preload = "auto"; a.src = url;
+    });
+  }
+}
+
+function loudness(data, from, len){
+  let s = 0, n = 0;
+  for(let i = from; i < Math.min(data.length, from + len); i += 16){ s += data[i]*data[i]; n++; }
+  return Math.sqrt(s / (n || 1));
+}
+function pickOffset(clip, random){
+  if(!clip.buf) return random ? Math.random() * Math.max(0, clip.duration - 15) : 0;
+  const d = clip.buf.getChannelData(0), sr = clip.buf.sampleRate;
+  if(random){
+    const max = Math.max(0, clip.duration - 15);
+    for(let i = 0; i < 40; i++){ const o = Math.random() * max; if(loudness(d, Math.floor(o*sr), sr/2) > 0.04) return o; }
+  }
+  /* ข้ามช่วงเงียบตอนต้น เพื่อให้ 0.5 วินาทีแรกมีเสียง */
+  for(let o = 0; o < 5; o += 0.05) if(loudness(d, Math.floor(o*sr), Math.floor(sr*0.05)) > 0.02) return o;
+  return 0;
+}
+
+function stopAudio(){
+  playToken++;
+  cancelAnimationFrame(raf); clearTimeout(elTimer);
+  if(node){ try{ node.stop(); }catch(e){} node = null; }
+  if(el){ el.pause(); el = null; }
+}
+function progress(token, seconds, now){
+  const fill = $("#fill"); if(!fill || token !== playToken) return;
+  const p = Math.min(1, now() / seconds);
+  fill.style.width = (p * 100) + "%";
+  if(p < 1) raf = requestAnimationFrame(() => progress(token, seconds, now));
+}
+async function play(clip, offset, seconds){
+  stopAudio();
+  const token = playToken;
+  if(clip.buf){
+    const c = audioCtx(); await c.resume();
+    if(token !== playToken) return;
+    const len = Math.min(seconds || clip.duration - offset, clip.duration - offset);
+    const src = c.createBufferSource(), gain = c.createGain();
+    src.buffer = clip.buf; src.connect(gain).connect(c.destination);
+    const t = c.currentTime + 0.03;
+    gain.gain.setValueAtTime(0, t); gain.gain.linearRampToValueAtTime(1, t + 0.005);
+    gain.gain.setValueAtTime(1, t + len - 0.008); gain.gain.linearRampToValueAtTime(0, t + len);
+    src.start(t, offset, len);
+    node = src;
+    progress(token, len, () => Math.max(0, c.currentTime - t));
+  }else{
+    const a = el = new Audio(clip.url);
+    a.currentTime = offset;
+    a.onplaying = () => {
+      if(seconds) elTimer = setTimeout(() => a.pause(), seconds * 1000);
+      progress(token, seconds || clip.duration - offset, () => a.currentTime - offset);
+    };
+    await a.play().catch(() => {});
+  }
+}
+
+/* ---------- ธีมสี ---------- */
+function setColors(c){
+  const s = document.documentElement.style;
+  ["bg","accent","ink","on","card"].forEach(k => c ? s.setProperty("--"+k, c[k]) : s.removeProperty("--"+k));
+}
+function hueColors(h, sat){
+  return {bg:`hsl(${h} ${Math.min(sat,70)}% 90%)`, accent:`hsl(${h} ${sat}% 30%)`, ink:`hsl(${h} ${Math.min(sat,40)}% 11%)`, on:"#fff", card:`hsl(${h} ${Math.min(sat,70)}% 96%)`};
+}
+let themeToken = 0;
+function theme(track){
+  const token = ++themeToken;
+  setColors(null);
+  if(!track || /^safeplanet$/i.test(track.collectionName || "")) return;
+  /* สีสำรองจากชื่ออัลบั้ม แล้วแทนด้วยสีจากปกจริงเมื่ออ่านได้ */
+  const h = [...(track.collectionName || "")].reduce((a,c) => (a*31 + c.charCodeAt(0)) % 360, 7);
+  setColors(hueColors(h, 55));
+  const img = new Image();
+  img.crossOrigin = "anonymous";
+  img.onload = () => {
+    if(token !== themeToken) return;
+    try{
+      const cv = document.createElement("canvas"); cv.width = cv.height = 40;
+      const g = cv.getContext("2d"); g.drawImage(img, 0, 0, 40, 40);
+      const d = g.getImageData(0,0,40,40).data, bins = Array.from({length:24}, () => ({w:0,h:0,s:0,n:0}));
+      for(let i = 0; i < d.length; i += 4){
+        const r=d[i]/255, gr=d[i+1]/255, b=d[i+2]/255, mx=Math.max(r,gr,b), mn=Math.min(r,gr,b), c=mx-mn, l=(mx+mn)/2;
+        if(c < 0.15 || l < 0.12 || l > 0.9) continue;
+        let hue = mx===r ? ((gr-b)/c+6)%6 : mx===gr ? (b-r)/c+2 : (r-gr)/c+4; hue *= 60;
+        const x = bins[Math.floor(hue/15)%24]; x.w += c; x.h += hue; x.s += c/(1-Math.abs(2*l-1)); x.n++;
+      }
+      const top = bins.sort((a,b) => b.w - a.w)[0];
+      setColors(top.n > 40 ? hueColors(Math.round(top.h/top.n), Math.round(Math.max(45, Math.min(85, top.s/top.n*100)))) : hueColors(30, 8));
+    }catch(e){}
+  };
+  img.src = track.artworkUrl100;
+}
+
+/* ---------- เกม ---------- */
+function start(level){
+  audioCtx().resume();
+  const pool = shuffle(level === "easy" ? songs.slice(0, 20) : songs);
+  game = {level, queue:pool.slice(0, ROUND), spare:pool.slice(ROUND), i:0, score:0, results:[]};
+  question();
+}
+
+async function question(){
+  stopAudio(); theme(null);
+  const g = game, song = g.queue[g.i];
+  const q = g.q = {song, step:0, clip:null, offset:0, done:false};
+  app.innerHTML = `<div class="bar"><button class="ghost" id="quit">← เมนู</button><span>เพลง ${g.i+1}/${g.queue.length} · ${LEVELS[g.level]}</span><span>${g.score} คะแนน</span></div>
+  <button id="play" disabled aria-label="เล่นเสียง">▶</button>
+  <p class="msg" id="status">กำลังโหลดเสียง…</p>
+  <div class="track"><div id="fill"></div></div>
+  <div class="steps">${STEPS.map(s => `<span>${s}s</span>`).join("")}</div>
+  <p id="worth"></p>
+  <input id="guess" placeholder="พิมพ์ชื่อเพลง…" autocomplete="off" aria-label="ชื่อเพลง">
+  <ul id="list"></ul>
+  <div class="row"><button id="answer">ตอบ</button><button class="ghost" id="more">ฟังเพิ่ม</button></div>
+  <button class="ghost wide" id="skip">ข้ามเพลงนี้ ดูเฉลยเลย</button>`;
+  $("#quit").onclick = () => home();
+  $("#skip").onclick = () => reveal(false, "ข้าม");
+  $("#more").onclick = () => advance("");
+  $("#answer").onclick = submit;
+  $("#play").onclick = () => play(q.clip, q.offset, STEPS[q.step]);
+  setupList();
+  paint();
+  try{
+    const clip = await loadClip(song.track.previewUrl);
+    if(game !== g || g.q !== q) return;
+    q.clip = clip; q.offset = pickOffset(clip, g.level === "hard");
+    if(q.done){ play(clip, q.offset); return; }
+    $("#play").disabled = false;
+    $("#status").textContent = clip.buf ? "กดเล่นเพื่อฟัง" : "กดเล่นเพื่อฟัง (โหมดสำรอง เวลาตัดอาจคลาดเล็กน้อย)";
+  }catch(e){
+    if(game !== g || g.q !== q || q.done) return;
+    $("#status").textContent = "โหลดเสียงเพลงนี้ไม่ได้ เช็กอินเทอร์เน็ต";
+    const b = document.createElement("button");
+    b.className = "wide"; b.textContent = g.spare.length ? "เปลี่ยนเพลง (ไม่เสียคะแนน)" : "ลองโหลดใหม่";
+    b.onclick = () => { if(g.spare.length) g.queue[g.i] = g.spare.shift(); question(); };
+    $("#status").after(b);
+  }
+}
+
+function paint(){
+  const q = game.q;
+  document.querySelectorAll(".steps span").forEach((s,i) => s.className = i < q.step ? "used" : i === q.step ? "now" : "");
+  $("#worth").textContent = `ตอบถูกตอนนี้ได้ ${SCORES[q.step]} คะแนน`;
+  $("#more").textContent = q.step < STEPS.length-1 ? `ฟังเพิ่ม (${STEPS[q.step+1]}s)` : "ฟังครบแล้ว";
+  $("#more").disabled = q.step >= STEPS.length-1;
+}
+
+function advance(msg){
+  const q = game.q;
+  if(q.step >= STEPS.length-1) return reveal(false, "ผิด");
+  q.step++; paint();
+  $("#status").textContent = msg || `ฟังได้ ${STEPS[q.step]} วินาทีแล้ว`;
+  if(q.clip) play(q.clip, q.offset, STEPS[q.step]);
+}
+
+function matches(text){
+  const k = norm(text);
+  if(!k) return [];
+  return songs.filter(s => [...s.keys].some(x => x.includes(k)) || norm(s.label).includes(k))
+    .sort((a,b) => a.label.localeCompare(b.label, "th"));
+}
+function setupList(){
+  const input = $("#guess"), list = $("#list");
+  let found = [], sel = -1;
+  const draw = () => {
+    list.innerHTML = found.map((s,i) => `<li data-i="${i}" class="${i===sel?"sel":""}">${esc(s.label)}</li>`).join("");
+    list.querySelector(".sel")?.scrollIntoView({block:"nearest"});
+  };
+  const choose = i => { input.value = found[i].label; found = []; sel = -1; draw(); };
+  input.oninput = () => { found = matches(input.value); sel = -1; draw(); };
+  list.onclick = e => { const li = e.target.closest("li"); if(li) choose(+li.dataset.i); };
+  input.onkeydown = e => {
+    if(e.isComposing) return;
+    if(e.key === "ArrowDown" || e.key === "ArrowUp"){
+      e.preventDefault(); if(!found.length) return;
+      sel = e.key === "ArrowDown" ? (sel+1) % found.length : (sel <= 0 ? found.length : sel) - 1; draw();
+    }else if(e.key === "Enter"){
+      e.preventDefault();
+      if(sel >= 0) choose(sel); else submit();
+    }
+  };
+}
+
+function submit(){
+  const input = $("#guess"), k = norm(input.value);
+  if(!k) return;
+  let hit = songs.find(s => s.keys.has(k) || norm(s.label) === k);
+  if(!hit){ const m = matches(input.value); if(m.length === 1) hit = m[0]; }
+  if(!hit){ $("#status").textContent = "เลือกชื่อเพลงจากรายการก่อน (ยังไม่เสียสิทธิ์)"; return; }
+  if(hit === game.q.song) return reveal(true);
+  input.value = ""; $("#list").innerHTML = "";
+  advance(`ยังไม่ใช่ "${hit.label}"`);
+}
+
+function reveal(correct, why){
+  const g = game, q = g.q;
+  if(q.done) return;
+  q.done = true;
+  const points = correct ? SCORES[q.step] : 0, t = q.song.track;
+  g.score += points;
+  g.results.push({label:q.song.label, correct, points, step:q.step, skipped:why === "ข้าม"});
+  const last = g.i === g.queue.length - 1;
+  app.innerHTML = `<h2>${correct ? `ถูกต้อง! +${points}` : why === "ข้าม" ? "เฉลย" : "ยังไม่ถูก เฉลยคือ"}</h2>
+  <img class="cover" src="${esc((t.artworkUrl100 || "").replace("100x100", "600x600"))}" alt="ปกอัลบั้ม">
+  <h2 id="title">${esc(q.song.label)}</h2><p>${esc(t.collectionName)}</p>
+  <div class="track" style="margin-top:10px"><div id="fill"></div></div>
+  <div class="row"><button class="ghost" id="replay">▶ ฟังอีกครั้ง</button><button class="ghost" id="stop">■ หยุด</button></div>
+  <a class="link" href="${esc(t.trackViewUrl)}" target="_blank" rel="noopener">ฟังเต็มเพลงใน Apple Music ↗</a>
+  <a class="link" href="https://open.spotify.com/search/${encodeURIComponent("Safeplanet " + namesOf(t.trackName)[0])}" target="_blank" rel="noopener">ค้นเพลงนี้ใน Spotify ↗</a>
+  <button class="wide" id="next">${last ? "ดูสรุปคะแนน" : "เพลงต่อไป →"}</button>`;
+  theme(t);
+  stopAudio();
+  if(q.clip) play(q.clip, q.offset);
+  $("#replay").onclick = () => q.clip && play(q.clip, q.offset);
+  $("#stop").onclick = stopAudio;
+  $("#next").onclick = () => { if(last) summary(); else { g.i++; question(); } };
+  window.scrollTo(0,0);
+}
+
+function summary(){
+  stopAudio(); theme(null);
+  const g = game, right = g.results.filter(r => r.correct).length, max = g.results.length * SCORES[0];
+  const squares = g.results.map(r => !r.correct ? (r.skipped ? "⬜" : "🟥") : r.step < 2 ? "🟩" : r.step < 4 ? "🟨" : "🟧").join("");
+  const text = `ทายเพลงฉบับชาวนัว (ระดับ${LEVELS[g.level]})\n${g.score}/${max} คะแนน · ถูก ${right}/${g.results.length} เพลง\n${squares}`;
+  app.innerHTML = `<h2>จบรอบแล้ว · ระดับ${LEVELS[g.level]}</h2><div class="big">${g.score}</div><p>จาก ${max} คะแนน · ถูก ${right}/${g.results.length} เพลง</p>
+  <p style="font-size:1.4rem;margin-top:8px">${squares}</p>
+  <ol>${g.results.map((r,i) => `<li><span>${i+1}. ${esc(r.label)}</span><b>${r.correct ? `+${r.points} (${STEPS[r.step]}s)` : r.skipped ? "ข้าม" : "ผิด"}</b></li>`).join("")}</ol>
+  <button class="wide" id="copy">คัดลอกผลไปอวดเพื่อน</button>
+  <button class="wide ghost" id="again">เล่นอีกรอบ</button><button class="wide ghost" id="menu">เลือกระดับใหม่</button>`;
+  $("#again").onclick = () => start(g.level);
+  $("#menu").onclick = () => home();
+  $("#copy").onclick = async () => {
+    const btn = $("#copy");
+    try{ await navigator.clipboard.writeText(text); btn.textContent = "คัดลอกแล้ว ✓"; }
+    catch(e){
+      const ta = document.createElement("textarea"); ta.rows = 4; ta.value = text; btn.after(ta); ta.select();
+      btn.textContent = document.execCommand("copy") ? "คัดลอกแล้ว ✓" : "กดค้างที่ข้อความด้านล่างเพื่อคัดลอก";
+    }
+  };
+  window.scrollTo(0,0);
+}
+
+load();
+</script>
+</body>
+</html>
